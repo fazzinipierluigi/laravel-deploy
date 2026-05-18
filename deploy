@@ -110,16 +110,30 @@ php artisan event:cache     || true  # Disponibile da Laravel 8+
 if pgrep -f "artisan queue:work" > /dev/null 2>&1; then
     log "Riavvio della coda..."
     php artisan queue:restart || error_exit "queue:restart fallito."
-else
-    log "Nessun worker in esecuzione, riavvio coda saltato."
+fi
+
+### Riavvio servizi opzionali (silenzioso se non disponibili)
+ARTISAN_COMMANDS=$(php artisan list --format=json 2>/dev/null)
+
+if echo "$ARTISAN_COMMANDS" | grep -q '"horizon:terminate"'; then
+    log "Riavvio Horizon..."
+    php artisan horizon:terminate || error_exit "horizon:terminate fallito."
+fi
+
+if echo "$ARTISAN_COMMANDS" | grep -q '"reverb:restart"'; then
+    log "Riavvio Reverb..."
+    php artisan reverb:restart || error_exit "reverb:restart fallito."
+fi
+
+if echo "$ARTISAN_COMMANDS" | grep -q '"octane:reload"'; then
+    log "Riavvio Octane..."
+    php artisan octane:reload || error_exit "octane:reload fallito."
 fi
 
 ### Aggiornamento permessi (solo se il comando è disponibile)
-if php artisan list --format=json 2>/dev/null | grep -q '"permission:import"'; then
+if echo "$ARTISAN_COMMANDS" | grep -q '"permission:import"'; then
     log "Importazione permessi..."
     php artisan permission:import || error_exit "permission:import fallito."
-else
-    log "Comando permission:import non disponibile, saltato."
 fi
 
 ### Rimetto online Laravel
