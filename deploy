@@ -1,0 +1,131 @@
+#!/bin/bash
+
+set -euo pipefail
+
+### ============================================================
+### Configurazione
+### ============================================================
+BRANCH=$(git branch --show-current 2>/dev/null || echo "develop")
+FRESH_FLAG=0
+SKIP_COMPOSER=0
+
+### ============================================================
+### Funzioni di supporto
+### ============================================================
+log() {
+    echo "$*"
+}
+
+error_exit() {
+    log "ERRORE: $1"
+    log "Deploy fallito. Rimetto online Laravel..."
+    php artisan up 2>/dev/null || true
+    exit 1
+}
+
+### ============================================================
+### Parsing degli argomenti
+### ============================================================
+usage() {
+    echo ""
+    echo "Uso: $0 [opzioni]"
+    echo ""
+    echo "Script di deploy per applicazioni Laravel via Git."
+    echo ""
+    echo "Opzioni:"
+    echo "  -b <branch>  Branch Git da deployare."
+    echo "               Default: branch attualmente attivo ($(git branch --show-current 2>/dev/null || echo 'develop'))"
+    echo "  -f           Forza una fresh migration con seed (migrate:fresh --seed)."
+    echo "               ATTENZIONE: distrugge e ricrea tutto il database!"
+    echo "  -s           Salta l'aggiornamento delle dipendenze Composer."
+    echo "               Utile per deploy veloci in cui le dipendenze non sono cambiate."
+    echo "  -h           Mostra questo messaggio di aiuto ed esce."
+    echo ""
+    echo "Esempi:"
+    echo "  $0                  Deploy normale sul branch corrente"
+    echo "  $0 -b main          Deploy dal branch 'main'"
+    echo "  $0 -f               Deploy con fresh migration e seed"
+    echo "  $0 -b staging -s    Deploy dal branch 'staging' senza aggiornare Composer"
+    echo ""
+}
+
+while getopts ":fsb:h" option; do
+    case $option in
+        f) FRESH_FLAG=1 ;;
+        s) SKIP_COMPOSER=1 ;;
+        b) BRANCH="$OPTARG" ;;
+        h) usage; exit 0 ;;
+        *) echo "Opzione non riconosciuta: -${OPTARG}"; usage; exit 1 ;;
+    esac
+done
+
+### ============================================================
+### Inizio deploy
+### ============================================================
+log "=============================="
+log "Inizio deploy dal branch: ${BRANCH}"
+log "=============================="
+
+### Verifica che artisan esista
+[[ -f "artisan" ]] || error_exit "artisan non trovato. Eseguire lo script dalla root del progetto Laravel."
+
+### Metto in manutenzione Laravel
+log "Messa in manutenzione..."
+php artisan down --retry=60 || error_exit "Impossibile mettere in manutenzione l'applicazione."
+
+### Sincronizzo il codice sorgente
+log "Sincronizzazione codice da origin/${BRANCH}..."
+git fetch origin "$BRANCH"           || error_exit "git fetch fallito."
+git reset --hard "origin/${BRANCH}"  || error_exit "git reset fallito."
+
+### Aggiorniamo le dipendenze Composer
+if [[ $SKIP_COMPOSER -eq 0 ]]; then
+    log "Aggiornamento dipendenze Composer..."
+    composer update --no-interaction --prefer-dist --optimize-autoloader --no-dev \
+        || error_exit "composer update fallito."
+else
+    log "Aggiornamento Composer saltato (-s)."
+fi
+
+### Migrazione del database
+if [[ $FRESH_FLAG -eq 0 ]]; then
+    log "Esecuzione migrazioni..."
+    php artisan migrate --force || error_exit "Migrazioni fallite."
+else
+    log "ATTENZIONE: Fresh migration con seed in corso..."
+    read -r -p "Sei sicuro di voler eseguire migrate:fresh --seed? [s/N] " confirm
+    [[ "${confirm,,}" == "s" ]] || { log "Operazione annullata dall'utente."; php artisan up; exit 0; }
+    php artisan migrate:fresh --seed --force || error_exit "migrate:fresh --seed fallito."
+fi
+
+### Pulizia e rebuild della cache
+log "Pulizia e rebuild della cache..."
+php artisan optimize:clear  || error_exit "optimize:clear fallito."
+php artisan config:cache    || error_exit "config:cache fallito."
+php artisan route:cache     || error_exit "route:cache fallito."
+php artisan view:cache      || error_exit "view:cache fallito."
+php artisan event:cache     || true  # Disponibile da Laravel 8+
+
+### Riavvio del worker (solo se ci sono worker attivi)
+if pgrep -f "artisan queue:work" > /dev/null 2>&1; then
+    log "Riavvio della coda..."
+    php artisan queue:restart || error_exit "queue:restart fallito."
+else
+    log "Nessun worker in esecuzione, riavvio coda saltato."
+fi
+
+### Aggiornamento permessi (solo se il comando è disponibile)
+if php artisan list --format=json 2>/dev/null | grep -q '"permission:import"'; then
+    log "Importazione permessi..."
+    php artisan permission:import || error_exit "permission:import fallito."
+else
+    log "Comando permission:import non disponibile, saltato."
+fi
+
+### Rimetto online Laravel
+log "Rimessa online dell'applicazione..."
+php artisan up || error_exit "Impossibile rimettere online l'applicazione."
+
+log "=============================="
+log "Deploy completato con successo."
+log "=============================="
