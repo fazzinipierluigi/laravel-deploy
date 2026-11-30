@@ -37,8 +37,10 @@ usage() {
     echo "               Default: branch attualmente attivo ($(git branch --show-current 2>/dev/null || echo 'develop'))"
     echo "  -f           Forza una fresh migration con seed (migrate:fresh --seed)."
     echo "               ATTENZIONE: distrugge e ricrea tutto il database!"
-    echo "  -s           Salta l'aggiornamento delle dipendenze Composer."
+    echo "  -s           Salta l'installazione e l'aggiornamento delle dipendenze Composer."
     echo "               Utile per deploy veloci in cui le dipendenze non sono cambiate."
+    echo "  -u           Esegue l'aggiornamento delle dipendenze Composer."
+    echo "               Invece dell'installazione delle dipendenze dichiarate nel lock."
     echo "  -h           Mostra questo messaggio di aiuto ed esce."
     echo ""
     echo "Esempi:"
@@ -53,6 +55,7 @@ while getopts ":fsb:h" option; do
     case $option in
         f) FRESH_FLAG=1 ;;
         s) SKIP_COMPOSER=1 ;;
+        u) UPDATE_COMPOSER=1 ;;
         b) BRANCH="$OPTARG" ;;
         h) usage; exit 0 ;;
         *) echo "Opzione non riconosciuta: -${OPTARG}"; usage; exit 1 ;;
@@ -80,9 +83,15 @@ git reset --hard "origin/${BRANCH}"  || error_exit "git reset fallito."
 
 ### Aggiorniamo le dipendenze Composer
 if [[ $SKIP_COMPOSER -eq 0 ]]; then
-    log "Aggiornamento dipendenze Composer..."
-    composer update --no-interaction --prefer-dist --optimize-autoloader --no-dev \
-        || error_exit "composer update fallito."
+    if [[ $UPDATE_COMPOSER -eq 0 ]]; then
+       log "Installazione dipendenze Composer..."
+        composer install --no-interaction --prefer-dist --optimize-autoloader --no-dev \
+            || error_exit "composer install fallito."
+    else
+        log "Aggiornamento dipendenze Composer..."
+        composer update --no-interaction --prefer-dist --optimize-autoloader --no-dev \
+            || error_exit "composer update fallito."
+    fi
 else
     log "Aggiornamento Composer saltato (-s)."
 fi
