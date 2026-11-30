@@ -8,6 +8,7 @@ set -euo pipefail
 BRANCH=$(git branch --show-current 2>/dev/null || echo "develop")
 FRESH_FLAG=0
 SKIP_COMPOSER=0
+UPDATE_COMPOSER=0
 
 ### ============================================================
 ### Funzioni di supporto
